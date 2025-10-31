@@ -13,6 +13,41 @@ use App\Models\Achievement;
 
 class RoundController extends Controller
 {
+    private function unlockMilestones($user, array $milestones, array $counters, array &$unlocked): void
+    {
+        foreach ($milestones as $m) {
+            $code       = $m['code'];
+            $at         = (int) ($m['at'] ?? 0);
+            $counterKey = $m['counter'] ?? 'total_correct';
+            $current    = (int) ($counters[$counterKey] ?? 0);
+
+            if ($current >= $at) {
+                $this->unlock($user, $code, $unlocked, [
+                    'title'       => $m['title'] ?? $code,
+                    'icon'        => $m['icon']  ?? '🏆',
+                    'description' => $m['description'] ?? null,
+                ]);
+            }
+        }
+    }
+
+    private function unlock($user, string $code, array &$unlocked, array $defaults = [])
+    {
+        $a = Achievement::firstOrCreate(
+            ['code' => $code],
+            [
+                'title'       => $defaults['title'] ?? $code,
+                'icon'        => $defaults['icon'] ?? '🏆',
+                'description' => $defaults['description'] ?? null,
+            ]
+        );
+
+        if (! $user->achievements()->where('achievement_id', $a->id)->exists()) {
+            $user->achievements()->attach($a->id, ['unlocked_at' => now()]);
+            $unlocked[] = $a;
+        }
+    }
+
     public function answer(Round $round, Request $req)
     {
         // borne max = nombre d'options - 1
@@ -82,32 +117,29 @@ class RoundController extends Controller
         }
         $progress = Leveling::progress($profile->xp);
 
-        // === Achievements (débloquer à la volée) ===
+        // === Achievements
         $unlocked = [];
-        // 1) Premier succès: FIRST_BLOOD (première bonne réponse)
-        if ($correct && $profile->total_correct === 1) {
-            $a = Achievement::firstWhere('code','FIRST_BLOOD');
-            if ($a && ! $user->achievements()->where('achievement_id',$a->id)->exists()){
-                $user->achievements()->attach($a->id, ['unlocked_at'=>now()]);
-                $unlocked[] = $a;
-            }
-        }
-        // 2) SPRINTER: bonne réponse < 1000 ms
-        if ($correct && $t <= 1000) {
-            $a = Achievement::firstWhere('code','SPRINTER');
-            if ($a && ! $user->achievements()->where('achievement_id',$a->id)->exists()){
-                $user->achievements()->attach($a->id, ['unlocked_at'=>now()]);
-                $unlocked[] = $a;
-            }
-        }
-        // 3) STREAK_5 (d’après MatchPlayer)
-        if ($correct && ($mp->streak + 1) >= 5) {
-            $a = Achievement::firstWhere('code','STREAK_5');
-            if ($a && ! $user->achievements()->where('achievement_id',$a->id)->exists()){
-                $user->achievements()->attach($a->id, ['unlocked_at'=>now()]);
-                $unlocked[] = $a;
-            }
-        }
+
+        // Usage :
+        $milestones = [
+            ['code'=>'FIRST_BLOOD','at'=>1,'title'=>'初勝利','icon'=>'🥇'],
+            ['code'=>'CORRECT_50','at'=>50,'title'=>'正解×50','icon'=>'🏅'],
+            ['code'=>'CORRECT_100','at'=>100,'title'=>'正解×100','icon'=>'🎖️'],
+            ['code'=>'STREAK_5','at'=>5,'title'=>'連勝×5','icon'=>'🔥','counter'=>'best_streak'],
+            ['code'=>'SPRINTER','at'=>1,'title'=>'瞬速','icon'=>'⚡','counter'=>'fast_corrects'],
+            ['code'=>'SPRINTER_10','at'=>10,'title'=>'瞬速×10','icon'=>'⚡','counter'=>'fast_corrects'],
+        ];
+
+        $profile->refresh();
+
+        $this->unlockMilestones($user, $milestones, [
+            'total_correct' => (int) $profile->total_correct,
+            'best_streak'   => (int) $profile->best_streak,
+            'fast_corrects' => (int) Submission::where('user_id',$user->id)
+                                       ->where('is_correct',1)
+                                       ->where('time_ms','<=',1000)
+                                       ->count(),
+        ], $unlocked);
 
         return response()->json([
           'correct'       => $correct,

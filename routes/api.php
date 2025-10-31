@@ -17,6 +17,7 @@ Route::middleware('auth:sanctum')->group(function() {
   Route::get('/me/profile', [StatsController::class,'profile']);      // niveau, xp, progress
   Route::get('/me/achievements', [StatsController::class,'achievements']);
   Route::get('/me/stats', [StatsController::class,'stats']);
+  Route::get('me/achievements/progress', [StatsController::class,'achievementsProgress']);
 
   Route::post('/solo/start',[SoloController::class,'start']);
   Route::post('/rounds/{round}/answer',[RoundController::class,'answer'])->whereNumber('round');
